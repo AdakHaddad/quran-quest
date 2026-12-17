@@ -29,6 +29,8 @@ export interface Edition {
   type: "quran" | "translation" | "transliteration" | "tafsir" | "versebyverse"
 }
 
+import type { DailyQueueItem, HifzTier, RecommendedQuizMode } from "./hifz-algorithm"
+
 export interface QuizData {
   arabic: string
   translation: string
@@ -40,6 +42,10 @@ export interface QuizData {
   surahNumber: number
   ayahNumber: number
   surahName: string
+  itemMode?: RecommendedQuizMode
+  tier?: HifzTier
+  strength?: number
+  reason?: DailyQueueItem["reason"]
 }
 
 class QuranAPI {
@@ -173,6 +179,58 @@ class QuranAPI {
       console.error('Error generating quiz data:', error)
       throw error
     }
+  }
+
+  // Generate a personalized Daily Hifz quiz from the SRS queue
+  async generateDailyHifzQuiz(queue: DailyQueueItem[]): Promise<QuizData[]> {
+    const uniqueSurahs = Array.from(new Set(queue.map((item) => item.surahNumber)))
+    const surahResults = await Promise.all(uniqueSurahs.map((num) => this.getSurah(num)))
+    const surahMap = new Map<number, { arabic: Surah; translation: Surah }>()
+    uniqueSurahs.forEach((num, idx) => {
+      surahMap.set(num, surahResults[idx])
+    })
+
+    const quizItems: QuizData[] = []
+    for (const item of queue) {
+      const surahData = surahMap.get(item.surahNumber)
+      if (!surahData) continue
+      const ayahIndex = item.ayahNumber - 1
+      const ayah = surahData.arabic.ayahs[ayahIndex]
+      const translationAyah = surahData.translation.ayahs[ayahIndex]
+      if (!ayah || !translationAyah) continue
+
+      let quizItem: QuizData = {
+        arabic: ayah.text,
+        translation: translationAyah.text,
+        audio: this.getAudioURL(item.surahNumber, ayah.numberInSurah),
+        surahNumber: item.surahNumber,
+        ayahNumber: ayah.numberInSurah,
+        surahName: surahData.arabic.englishName,
+        itemMode: item.recommendedMode,
+        tier: item.tier,
+        strength: item.strength,
+        reason: item.reason,
+      }
+
+      switch (item.recommendedMode) {
+        case "fill-blank":
+          quizItem = await this.generateFillBlankQuiz(quizItem, surahData.arabic.ayahs)
+          break
+        case "tap-hear":
+          quizItem = await this.generateTapHearQuiz(quizItem, surahData.arabic.ayahs)
+          break
+        case "what-next":
+          quizItem = await this.generateWhatNextQuiz(quizItem, surahData.arabic.ayahs, ayahIndex)
+          break
+        case "reorder":
+          quizItem = await this.generateReorderQuiz(quizItem)
+          break
+      }
+
+      quizItems.push(quizItem)
+    }
+
+    return quizItems
   }
 
   private async generateFillBlankQuiz(quizItem: QuizData, allAyahs?: Ayah[]): Promise<QuizData> {

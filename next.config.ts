@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Use standard PostCSS processing
+  serverExternalPackages: ["better-sqlite3"],
   experimental: {},
 };
 

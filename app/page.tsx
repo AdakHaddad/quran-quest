@@ -6,12 +6,17 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Card } from "@/components/ui/card"
-import { Play, Flame, Lightbulb, Volume2, RotateCcw, ChevronDown, BookOpen, Search } from "lucide-react"
+import { Play, Flame, Lightbulb, Volume2, RotateCcw, ChevronDown, BookOpen, Search, Heart, Zap, User, Users } from "lucide-react"
 import { SimpleDropdownMenu } from "@/components/ui/dropdown-menu"
 import { quranAPI, type QuizData } from "@/lib/quran-api"
 import { SURAHS, getPopularSurahs, type SurahInfo } from "@/lib/surah-data"
+import { AccountModal } from "@/components/AccountModal"
+import { FriendsModal } from "@/components/FriendsModal"
+import { HifzDashboardBar } from "@/components/HifzDashboardBar"
+import type { UserDashboardData } from "@/lib/db"
+import { qualityFromQuizResult } from "@/lib/hifz-algorithm"
 
-type QuizMode = "fill-blank" | "tap-hear" | "what-next" | "reorder" | "full-surah"
+type QuizMode = "daily-hifz" | "fill-blank" | "tap-hear" | "what-next" | "reorder" | "full-surah"
 
 export default function QuranMemorizationApp() {
 
@@ -25,8 +30,8 @@ export default function QuranMemorizationApp() {
   const [fullSurahMode, setFullSurahMode] = useState(false) // Toggle for full surah vs 10 questions
   
   // Quiz state
-  const [streak, setStreak] = useState(7)
-  const [progress, setProgress] = useState(65)
+  const [streak, setStreak] = useState(0)
+  const [progress, setProgress] = useState(0)
   const [selectedAnswers, setSelectedAnswers] = useState<string[]>([])
   const [userInput, setUserInput] = useState("")
   const [draggedWords, setDraggedWords] = useState<string[]>([])
@@ -34,6 +39,16 @@ export default function QuranMemorizationApp() {
   const [isPlaying, setIsPlaying] = useState(false)
   const [showAnswer, setShowAnswer] = useState(false)
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null)
+  const [lastReviewFeedback, setLastReviewFeedback] = useState<{
+    xpEarned: number
+    strengthAfter: number
+    tier: string
+  } | null>(null)
+
+  // Database & Hifz SRS state
+  const [dashboard, setDashboard] = useState<UserDashboardData | null>(null)
+  const [showAccountModal, setShowAccountModal] = useState(false)
+  const [showFriendsModal, setShowFriendsModal] = useState(false)
   
   // Full Surah mode state
   const [memorizedVerses, setMemorizedVerses] = useState<Set<number>>(new Set())
@@ -48,6 +63,33 @@ export default function QuranMemorizationApp() {
   const audioRef = useRef<HTMLAudioElement>(null)
 
   const currentQuiz = quizData[currentQuizIndex]
+  const activeMode: Exclude<QuizMode, "daily-hifz"> =
+    currentMode === "daily-hifz"
+      ? (currentQuiz?.itemMode ?? "fill-blank")
+      : currentMode
+
+  // Load user dashboard & Hifz progress from SQLite DB
+  const fetchDashboard = useCallback(async (surahNum: number): Promise<UserDashboardData | null> => {
+    try {
+      const res = await fetch(`/api/progress?surah=${surahNum}`)
+      if (!res.ok) return null
+      const data = (await res.json()) as UserDashboardData
+      setDashboard(data)
+      setStreak(data.user.streakDays)
+      // Hydrate memorized verses for full-surah mode
+      const memorizedIndices = new Set<number>()
+      Object.values(data.ayahStatesForCurrentSurah).forEach((st) => {
+        if (st.repetitions >= 1 || st.mastered) {
+          memorizedIndices.add(st.ayahNumber - 1)
+        }
+      })
+      setMemorizedVerses(memorizedIndices)
+      return data
+    } catch (err) {
+      console.error("Failed to fetch dashboard:", err)
+      return null
+    }
+  }, [])
 
   // Define loadQuizData function first
   const loadQuizData = useCallback(async () => {
@@ -57,16 +99,51 @@ export default function QuranMemorizationApp() {
     setError(null)
     
     try {
-      const data = await quranAPI.generateQuizData(selectedSurah.number, currentMode, fullSurahMode)
-      setQuizData(data)
+      const dash = await fetchDashboard(selectedSurah.number)
+      if (currentMode === "daily-hifz") {
+        const queue = dash?.dailyQueue ?? []
+        const data = await quranAPI.generateDailyHifzQuiz(queue)
+        setQuizData(data)
+      } else {
+        const data = await quranAPI.generateQuizData(selectedSurah.number, currentMode, fullSurahMode)
+        setQuizData(data)
+      }
       setCurrentQuizIndex(0)
+      setProgress(0)
     } catch (err) {
       setError("Failed to load quiz data. Please try again.")
       console.error(err)
     } finally {
       setLoading(false)
     }
-  }, [selectedSurah, currentMode, fullSurahMode])
+  }, [selectedSurah, currentMode, fullSurahMode, fetchDashboard])
+
+  // Register PWA Service Worker & handle ?addFriend= invite link
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {})
+    }
+    const params = new URLSearchParams(window.location.search)
+    const inviterId = params.get("addFriend")
+    if (inviterId) {
+      fetch("/api/friends", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "invite", inviterId }),
+      })
+        .then((r) => {
+          if (r.ok) setShowFriendsModal(true)
+        })
+        .catch(() => {})
+        .finally(() => {
+          params.delete("addFriend")
+          const next = params.toString()
+          const cleanUrl = next ? `${window.location.pathname}?${next}` : window.location.pathname
+          window.history.replaceState({}, "", cleanUrl)
+        })
+    }
+  }, [])
 
   // Load quiz data when surah, mode, or full surah mode changes
   useEffect(() => {
@@ -80,10 +157,10 @@ export default function QuranMemorizationApp() {
 
   // Initialize drag and drop for reorder mode
   useEffect(() => {
-    if (currentMode === "reorder" && currentQuiz?.words) {
+    if (activeMode === "reorder" && currentQuiz?.words) {
       setDraggedWords([...currentQuiz.words].sort(() => Math.random() - 0.5))
     }
-  }, [currentMode, currentQuiz])
+  }, [activeMode, currentQuiz])
 
   // Update page title dynamically based on selected surah and mode
   useEffect(() => {
@@ -127,6 +204,7 @@ export default function QuranMemorizationApp() {
     setShowHint(false)
     setShowAnswer(false)
     setIsCorrect(null)
+    setLastReviewFeedback(null)
   }
 
   const playAudio = () => {
@@ -144,7 +222,7 @@ export default function QuranMemorizationApp() {
   }
 
   const handleWordSelect = (word: string) => {
-    if (currentMode === "tap-hear") {
+    if (activeMode === "tap-hear") {
       setSelectedAnswers((prev) => [...prev, word])
     }
   }
@@ -169,12 +247,12 @@ export default function QuranMemorizationApp() {
     e.preventDefault()
   }
 
-  const checkAnswer = () => {
+  const checkAnswer = async () => {
     if (!currentQuiz) return
 
     let correct = false
 
-    switch (currentMode) {
+    switch (activeMode) {
       case "fill-blank":
         correct = selectedAnswers[0] === currentQuiz.correctAnswer
         break
@@ -203,14 +281,41 @@ export default function QuranMemorizationApp() {
 
     setIsCorrect(correct)
     setShowAnswer(true)
-    
-    if (correct) {
-      setStreak(streak + 1)
-      // Calculate progress based on current position in quiz
-      const newProgress = ((currentQuizIndex + 1) / quizData.length) * 100
-      setProgress(Math.min(newProgress, 100))
-    } else {
-      setStreak(Math.max(streak - 1, 0))
+
+    const newProgress = ((currentQuizIndex + 1) / Math.max(1, quizData.length)) * 100
+    setProgress(Math.min(newProgress, 100))
+
+    // Persist review to SQLite via Hifz-SRS algorithm
+    try {
+      const targetAyah =
+        activeMode === "full-surah"
+          ? (quizData[currentVerseIndex]?.ayahNumber ?? currentQuiz.ayahNumber)
+          : currentQuiz.ayahNumber
+      const quality = qualityFromQuizResult(correct, showHint)
+      const res = await fetch("/api/progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          surahNumber: currentQuiz.surahNumber,
+          ayahNumber: targetAyah,
+          mode: activeMode,
+          quality,
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.dashboard) {
+          setDashboard(data.dashboard)
+          setStreak(data.dashboard.user.streakDays)
+        }
+        setLastReviewFeedback({
+          xpEarned: data.xpEarned ?? 0,
+          strengthAfter: data.strengthAfter ?? 0,
+          tier: data.ayahState?.tier ?? "sabaq",
+        })
+      }
+    } catch (err) {
+      console.error("Failed to record progress:", err)
     }
   }
 
@@ -230,6 +335,7 @@ export default function QuranMemorizationApp() {
   )
 
   const quizModeNames: Record<QuizMode, string> = {
+    "daily-hifz": "Daily Hifz (Smart SRS)",
     "fill-blank": "Fill in the Blank",
     "tap-hear": "Tap What You Hear",
     "what-next": "What Comes Next?",
@@ -264,17 +370,48 @@ export default function QuranMemorizationApp() {
   const renderQuizContent = () => {
     if (!currentQuiz) return null
 
-    switch (currentMode) {
+    const srsBanner =
+      currentMode === "daily-hifz" && currentQuiz.tier ? (
+        <div className="flex items-center justify-center gap-2 mb-4 flex-wrap">
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wide ${
+              currentQuiz.tier === "manzil"
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                : currentQuiz.tier === "sabqi"
+                  ? "bg-blue-500/20 text-blue-300 border border-blue-500/40"
+                  : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+            }`}
+          >
+            {currentQuiz.tier}
+          </span>
+          <span className="text-xs text-gray-400">
+            {currentQuiz.surahName} • Ayah {currentQuiz.ayahNumber}
+          </span>
+          {typeof currentQuiz.strength === "number" && currentQuiz.strength > 0 && (
+            <span className="text-xs text-emerald-400">Strength {currentQuiz.strength}%</span>
+          )}
+        </div>
+      ) : null
+
+    const feedbackBadge = lastReviewFeedback ? (
+      <p className="text-xs sm:text-sm text-amber-300 mt-1.5 font-medium">
+        +{lastReviewFeedback.xpEarned} XP • {lastReviewFeedback.tier.toUpperCase()} • Strength{" "}
+        {lastReviewFeedback.strengthAfter}%
+      </p>
+    ) : null
+
+    switch (activeMode) {
       case "fill-blank":
         return (
           <div className="space-y-6 sm:space-y-8">
             <div className="text-center">
+              {srsBanner}
               <p className="text-2xl sm:text-3xl md:text-4xl font-bold text-white mb-3 sm:mb-4 leading-relaxed px-2" dir="rtl">
                 {currentQuiz.arabic}
               </p>
               <p className="text-gray-300 text-base sm:text-lg px-2">{currentQuiz.translation}</p>
               <p className="text-emerald-400 text-xs sm:text-sm mt-2">
-                {selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
+                {currentQuiz.surahName || selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
               </p>
             </div>
             {showAnswer && (
@@ -282,6 +419,7 @@ export default function QuranMemorizationApp() {
                 <p className={`text-base sm:text-lg font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
                   {isCorrect ? '✓ Correct!' : '✗ Incorrect'}
                 </p>
+                {feedbackBadge}
                 {!isCorrect && (
                   <p className="text-gray-300 mt-2 text-sm sm:text-base" dir="rtl">{currentQuiz.correctAnswer}</p>
                 )}
@@ -312,6 +450,7 @@ export default function QuranMemorizationApp() {
         return (
           <div className="space-y-6 sm:space-y-8">
             <div className="text-center">
+              {srsBanner}
               <Button
                 onClick={playAudio}
                 className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-emerald-600 hover:bg-emerald-700 mb-4 sm:mb-6"
@@ -321,7 +460,7 @@ export default function QuranMemorizationApp() {
               </Button>
               <p className="text-gray-300 text-base sm:text-lg px-2">Tap the words you hear in order</p>
               <p className="text-emerald-400 text-xs sm:text-sm mt-2">
-                {selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
+                {currentQuiz.surahName || selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
               </p>
             </div>
 
@@ -342,6 +481,7 @@ export default function QuranMemorizationApp() {
                 <p className={`text-base sm:text-lg font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
                   {isCorrect ? '✓ Correct!' : '✗ Incorrect'}
                 </p>
+                {feedbackBadge}
                 <p className="text-gray-300 mt-2 text-base sm:text-lg" dir="rtl">{currentQuiz.arabic}</p>
                 <p className="text-gray-400 text-sm mt-1">{currentQuiz.translation}</p>
               </div>
@@ -375,13 +515,14 @@ export default function QuranMemorizationApp() {
         return (
           <div className="space-y-6 sm:space-y-8">
             <div className="text-center">
+              {srsBanner}
               <p className="text-2xl sm:text-3xl font-bold text-white mb-3 sm:mb-4 leading-relaxed px-2" dir="rtl">
                 {currentQuiz.arabic}
               </p>
               <p className="text-gray-300 text-base sm:text-lg mb-4 sm:mb-6 px-2">{currentQuiz.translation}</p>
               <p className="text-emerald-400 text-lg sm:text-xl font-semibold">What comes next?</p>
               <p className="text-emerald-400 text-xs sm:text-sm mt-2">
-                {selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
+                {currentQuiz.surahName || selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
               </p>
             </div>
 
@@ -390,6 +531,7 @@ export default function QuranMemorizationApp() {
                 <p className={`text-base sm:text-lg font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
                   {isCorrect ? '✓ Correct!' : '✗ Incorrect'}
                 </p>
+                {feedbackBadge}
                 {!isCorrect && (
                   <p className="text-gray-300 mt-2 text-sm sm:text-base" dir="rtl">{currentQuiz.correctAnswer}</p>
                 )}
@@ -421,10 +563,11 @@ export default function QuranMemorizationApp() {
         return (
           <div className="space-y-6 sm:space-y-8">
             <div className="text-center">
+              {srsBanner}
               <p className="text-gray-300 text-base sm:text-lg mb-4 sm:mb-6 px-2">{currentQuiz.translation}</p>
               <p className="text-emerald-400 text-lg sm:text-xl font-semibold">Reorder the words</p>
               <p className="text-emerald-400 text-xs sm:text-sm mt-2">
-                {selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
+                {currentQuiz.surahName || selectedSurah.englishName} - Ayah {currentQuiz.ayahNumber}
               </p>
             </div>
 
@@ -451,6 +594,7 @@ export default function QuranMemorizationApp() {
                 <p className={`text-base sm:text-lg font-semibold ${isCorrect ? 'text-green-400' : 'text-red-400'}`}>
                   {isCorrect ? '✓ Correct!' : '✗ Incorrect'}
                 </p>
+                {feedbackBadge}
                 <p className="text-gray-300 mt-2 text-sm sm:text-base" dir="rtl">{currentQuiz.words?.join(' ')}</p>
               </div>
             )}
@@ -600,14 +744,34 @@ export default function QuranMemorizationApp() {
               <div className="flex space-x-2">
                 <Button
                   variant={memorizedVerses.has(currentVerseIndex) ? "default" : "outline"}
-                  onClick={() => {
+                  onClick={async () => {
+                    const nextMemorized = !memorizedVerses.has(currentVerseIndex)
                     const newMemorized = new Set(memorizedVerses)
-                    if (memorizedVerses.has(currentVerseIndex)) {
-                      newMemorized.delete(currentVerseIndex)
-                    } else {
+                    if (nextMemorized) {
                       newMemorized.add(currentVerseIndex)
+                    } else {
+                      newMemorized.delete(currentVerseIndex)
                     }
                     setMemorizedVerses(newMemorized)
+
+                    try {
+                      const res = await fetch("/api/progress", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "toggle-memorized",
+                          surahNumber: selectedSurah.number,
+                          ayahNumber: currentVerse.ayahNumber,
+                          memorized: nextMemorized,
+                        }),
+                      })
+                      if (res.ok) {
+                        const data = await res.json()
+                        if (data.dashboard) setDashboard(data.dashboard)
+                      }
+                    } catch (err) {
+                      console.error("Failed to toggle memorized status:", err)
+                    }
                   }}
                   className="bg-emerald-600 hover:bg-emerald-700 text-xs sm:text-sm px-3 sm:px-4"
                 >
@@ -693,8 +857,8 @@ export default function QuranMemorizationApp() {
             }))}
           />
 
-          {/* Full Surah Toggle - Only show for non-full-surah modes */}
-          {currentMode !== 'full-surah' && (
+          {/* Full Surah Toggle - Only show for non-full-surah and non-daily-hifz modes */}
+          {currentMode !== 'full-surah' && currentMode !== 'daily-hifz' && (
             <Button
               variant={fullSurahMode ? "default" : "outline"}
               onClick={() => setFullSurahMode(!fullSurahMode)}
@@ -710,13 +874,65 @@ export default function QuranMemorizationApp() {
           )}
         </div>
 
-        <div className="flex items-center space-x-2 sm:space-x-4">
-          <div className="flex items-center space-x-1 sm:space-x-2">
+        <div className="flex items-center space-x-3 sm:space-x-4">
+          {dashboard && (
+            <>
+              <div className="flex items-center space-x-1" title="Hearts">
+                <Heart className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500 fill-rose-500" />
+                <span className="text-sm sm:text-base font-bold">{dashboard.user.hearts}</span>
+              </div>
+              <div className="flex items-center space-x-1" title="Total XP">
+                <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 fill-amber-400" />
+                <span className="text-sm sm:text-base font-bold">{dashboard.user.xp}</span>
+              </div>
+            </>
+          )}
+          <div className="flex items-center space-x-1" title="Daily Streak">
             <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-orange-500" />
             <span className="text-lg sm:text-xl font-bold">{streak}</span>
           </div>
+          {dashboard && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowFriendsModal(true)}
+                className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-xs sm:text-sm px-2.5"
+                title="Friends & Leaderboard"
+              >
+                <Users className="w-3.5 h-3.5 sm:mr-1.5 text-blue-400" />
+                <span className="hidden sm:inline">Friends</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowAccountModal(true)}
+                className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-xs sm:text-sm px-2.5"
+              >
+                <User className="w-3.5 h-3.5 sm:mr-1.5 text-emerald-400" />
+                <span className="hidden sm:inline truncate max-w-[100px]">
+                  {dashboard.user.displayName}
+                </span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Hifz Daily Goal & 3-Tier Memory Dashboard */}
+      {dashboard && (
+        <HifzDashboardBar
+          dashboard={dashboard}
+          isDailyHifzActive={currentMode === "daily-hifz"}
+          onStartDailyHifz={() => {
+            if (currentMode === "daily-hifz") {
+              loadQuizData()
+            } else {
+              setCurrentMode("daily-hifz")
+            }
+          }}
+        />
+      )}
 
       {/* Progress Bar */}
       <div className="px-3 sm:px-4 mb-6 sm:mb-8">
@@ -764,10 +980,10 @@ export default function QuranMemorizationApp() {
               className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg sm:rounded-xl px-6 sm:px-8 py-2 sm:py-3 text-base sm:text-lg font-semibold"
               onClick={checkAnswer}
               disabled={
-                (currentMode === "fill-blank" && selectedAnswers.length === 0) ||
-                (currentMode === "tap-hear" && selectedAnswers.length === 0) ||
-                (currentMode === "what-next" && selectedAnswers.length === 0) ||
-                (currentMode === "reorder" && draggedWords.length === 0)
+                (activeMode === "fill-blank" && selectedAnswers.length === 0) ||
+                (activeMode === "tap-hear" && selectedAnswers.length === 0) ||
+                (activeMode === "what-next" && selectedAnswers.length === 0) ||
+                (activeMode === "reorder" && draggedWords.length === 0)
               }
             >
               Check
@@ -811,29 +1027,46 @@ export default function QuranMemorizationApp() {
             </div>
             <div className="flex-1 overflow-y-auto p-3 sm:p-6">
               <div className="grid gap-2">
-                {filteredSurahs.map((surah: SurahInfo) => (
-                  <Button
-                    key={surah.number}
-                    variant="outline"
-                    className="justify-start h-auto p-3 sm:p-4 bg-slate-700 border-slate-600 text-white hover:bg-slate-600"
-                    onClick={() => {
-                      setSelectedSurah(surah)
-                      setShowSurahList(false)
-                      setSearchTerm("")
-                    }}
-                  >
-                    <div className="text-left w-full">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-sm sm:text-base">{surah.number}.</span>
-                        <span className="font-semibold text-sm sm:text-base">{surah.englishName}</span>
-                        <span className="text-xs sm:text-sm text-gray-400">({surah.numberOfAyahs} ayahs)</span>
+                {filteredSurahs.map((surah: SurahInfo) => {
+                  const mastery = dashboard?.surahMastery[surah.number]
+                  return (
+                    <Button
+                      key={surah.number}
+                      variant="outline"
+                      className="justify-start h-auto p-3 sm:p-4 bg-slate-700 border-slate-600 text-white hover:bg-slate-600"
+                      onClick={() => {
+                        setSelectedSurah(surah)
+                        setShowSurahList(false)
+                        setSearchTerm("")
+                      }}
+                    >
+                      <div className="text-left w-full">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm sm:text-base">{surah.number}.</span>
+                            <span className="font-semibold text-sm sm:text-base">{surah.englishName}</span>
+                            <span className="text-xs sm:text-sm text-gray-400">({surah.numberOfAyahs} ayahs)</span>
+                          </div>
+                          {mastery && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full">
+                                {mastery.memorizedAyahs}/{surah.numberOfAyahs} memorized
+                              </span>
+                              {mastery.dueAyahs > 0 && (
+                                <span className="text-xs bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full">
+                                  {mastery.dueAyahs} due
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-xs sm:text-sm text-gray-400 mt-1">
+                          {surah.englishNameTranslation} • {surah.revelationType}
+                        </div>
                       </div>
-                      <div className="text-xs sm:text-sm text-gray-400 mt-1">
-                        {surah.englishNameTranslation} • {surah.revelationType}
-                      </div>
-                    </div>
-                  </Button>
-                ))}
+                    </Button>
+                  )
+                })}
               </div>
             </div>
           </div>
@@ -855,7 +1088,7 @@ export default function QuranMemorizationApp() {
               </Button>
             </div>
             <div className="space-y-3 sm:space-y-4">
-              {currentMode === "fill-blank" && currentQuiz.correctAnswer ? (
+              {activeMode === "fill-blank" && currentQuiz.correctAnswer ? (
                 <>
                   <p className="text-gray-300 text-sm sm:text-base">Hint for the missing word:</p>
                   <p className="text-white text-sm sm:text-base">
@@ -864,21 +1097,21 @@ export default function QuranMemorizationApp() {
                   <p className="text-gray-300 text-xs sm:text-sm mt-2">Full verse translation:</p>
                   <p className="text-gray-400 text-xs sm:text-sm">{currentQuiz.translation}</p>
                 </>
-              ) : currentMode === "what-next" && currentQuiz.correctAnswer ? (
+              ) : activeMode === "what-next" && currentQuiz.correctAnswer ? (
                 <>
                   <p className="text-gray-300 text-sm sm:text-base">What comes next:</p>
                   <p className="text-white text-sm sm:text-base" dir="rtl">{currentQuiz.correctAnswer}</p>
                   <p className="text-gray-300 text-xs sm:text-sm mt-2">Current verse translation:</p>
                   <p className="text-gray-400 text-xs sm:text-sm">{currentQuiz.translation}</p>
                 </>
-              ) : currentMode === "tap-hear" ? (
+              ) : activeMode === "tap-hear" ? (
                 <>
                   <p className="text-gray-300 text-sm sm:text-base">Correct order:</p>
                   <p className="text-white text-sm sm:text-base" dir="rtl">{currentQuiz.arabic}</p>
                   <p className="text-gray-300 text-xs sm:text-sm mt-2">Translation:</p>
                   <p className="text-gray-400 text-xs sm:text-sm">{currentQuiz.translation}</p>
                 </>
-              ) : currentMode === "reorder" && currentQuiz.words ? (
+              ) : activeMode === "reorder" && currentQuiz.words ? (
                 <>
                   <p className="text-gray-300 text-sm sm:text-base">Correct word order:</p>
                   <p className="text-white text-sm sm:text-base" dir="rtl">{currentQuiz.words.join(' ')}</p>
@@ -892,11 +1125,44 @@ export default function QuranMemorizationApp() {
                 </>
               )}
               <p className="text-xs sm:text-sm text-gray-400">
-                From {selectedSurah.englishName}, Ayah {currentQuiz.ayahNumber}
+                From {currentQuiz.surahName || selectedSurah.englishName}, Ayah {currentQuiz.ayahNumber}
               </p>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Account & Profile Modal */}
+      {showAccountModal && dashboard && (
+        <AccountModal
+          user={dashboard.user}
+          onClose={() => setShowAccountModal(false)}
+          onAuthSuccess={() => {
+            fetchDashboard(selectedSurah.number)
+            if (currentMode === "daily-hifz") {
+              loadQuizData()
+            }
+          }}
+          onUpdateSettings={async (settings) => {
+            const res = await fetch("/api/progress", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "settings", ...settings }),
+            })
+            if (res.ok) {
+              const data = await res.json()
+              if (data.dashboard) setDashboard(data.dashboard)
+            }
+          }}
+        />
+      )}
+
+      {/* Friends & Leaderboard Modal */}
+      {showFriendsModal && dashboard && (
+        <FriendsModal
+          user={dashboard.user}
+          onClose={() => setShowFriendsModal(false)}
+        />
       )}
     </div>
   )
