@@ -6,28 +6,35 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Card } from "@/components/ui/card"
-import { Play, Flame, Lightbulb, Volume2, RotateCcw, ChevronDown, BookOpen, Search, Heart, Zap, User, Users } from "lucide-react"
-import { SimpleDropdownMenu } from "@/components/ui/dropdown-menu"
+import { Play, Flame, Lightbulb, Volume2, RotateCcw, BookOpen, Search, Heart, Zap, User, Users, X, CheckCircle2, XCircle } from "lucide-react"
 import { quranAPI, type QuizData } from "@/lib/quran-api"
-import { SURAHS, getPopularSurahs, type SurahInfo } from "@/lib/surah-data"
+import { SURAHS, type SurahInfo } from "@/lib/surah-data"
 import { AccountModal } from "@/components/AccountModal"
 import { FriendsModal } from "@/components/FriendsModal"
 import { HifzDashboardBar } from "@/components/HifzDashboardBar"
+import { HifzRoadmap, type LessonModeChoice } from "@/components/HifzRoadmap"
+import { LessonCompleteScreen } from "@/components/LessonCompleteScreen"
 import type { UserDashboardData } from "@/lib/db"
 import { qualityFromQuizResult } from "@/lib/hifz-algorithm"
 
-type QuizMode = "daily-hifz" | "fill-blank" | "tap-hear" | "what-next" | "reorder" | "full-surah"
+type QuizMode = "smart-lesson" | "daily-hifz" | "fill-blank" | "tap-hear" | "what-next" | "reorder" | "full-surah"
+type AppView = "path" | "lesson" | "complete"
 
 export default function QuranMemorizationApp() {
 
   // App state
-  const [currentMode, setCurrentMode] = useState<QuizMode>("fill-blank")
+  const [view, setView] = useState<AppView>("path")
+  const [currentMode, setCurrentMode] = useState<QuizMode>("smart-lesson")
   const [selectedSurah, setSelectedSurah] = useState<SurahInfo>(SURAHS[0]) // Default to Al-Fatiha
   const [currentQuizIndex, setCurrentQuizIndex] = useState(0)
   const [quizData, setQuizData] = useState<QuizData[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fullSurahMode, setFullSurahMode] = useState(false) // Toggle for full surah vs 10 questions
+  const [lessonStats, setLessonStats] = useState<{ xp: number; correct: number }>({
+    xp: 0,
+    correct: 0,
+  })
   
   // Quiz state
   const [streak, setStreak] = useState(0)
@@ -63,8 +70,8 @@ export default function QuranMemorizationApp() {
   const audioRef = useRef<HTMLAudioElement>(null)
 
   const currentQuiz = quizData[currentQuizIndex]
-  const activeMode: Exclude<QuizMode, "daily-hifz"> =
-    currentMode === "daily-hifz"
+  const activeMode: Exclude<QuizMode, "daily-hifz" | "smart-lesson"> =
+    currentMode === "daily-hifz" || currentMode === "smart-lesson"
       ? (currentQuiz?.itemMode ?? "fill-blank")
       : currentMode
 
@@ -92,31 +99,55 @@ export default function QuranMemorizationApp() {
   }, [])
 
   // Define loadQuizData function first
-  const loadQuizData = useCallback(async () => {
-    if (!selectedSurah) return
-    
-    setLoading(true)
-    setError(null)
-    
-    try {
-      const dash = await fetchDashboard(selectedSurah.number)
-      if (currentMode === "daily-hifz") {
-        const queue = dash?.dailyQueue ?? []
-        const data = await quranAPI.generateDailyHifzQuiz(queue)
-        setQuizData(data)
-      } else {
-        const data = await quranAPI.generateQuizData(selectedSurah.number, currentMode, fullSurahMode)
-        setQuizData(data)
+  const loadQuizData = useCallback(
+    async (overrideSurah?: SurahInfo, overrideMode?: QuizMode) => {
+      const targetSurah = overrideSurah ?? selectedSurah
+      const targetMode = overrideMode ?? currentMode
+      if (!targetSurah) return
+
+      setLoading(true)
+      setError(null)
+
+      try {
+        const dash = await fetchDashboard(targetSurah.number)
+        if (targetMode === "daily-hifz") {
+          const queue = dash?.dailyQueue ?? []
+          const data = await quranAPI.generateDailyHifzQuiz(queue)
+          setQuizData(data)
+        } else if (targetMode === "smart-lesson") {
+          const data = await quranAPI.generateSmartLessonForSurah(
+            targetSurah.number,
+            dash?.ayahStatesForCurrentSurah ?? {}
+          )
+          setQuizData(data)
+        } else {
+          const data = await quranAPI.generateQuizData(
+            targetSurah.number,
+            targetMode,
+            fullSurahMode
+          )
+          setQuizData(data)
+        }
+        setCurrentQuizIndex(0)
+        setCurrentVerseIndex(0)
+        setProgress(0)
+        setLessonStats({ xp: 0, correct: 0 })
+      } catch (err) {
+        setError("Failed to load quiz data. Please try again.")
+        console.error(err)
+      } finally {
+        setLoading(false)
       }
-      setCurrentQuizIndex(0)
-      setProgress(0)
-    } catch (err) {
-      setError("Failed to load quiz data. Please try again.")
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
-  }, [selectedSurah, currentMode, fullSurahMode, fetchDashboard])
+    },
+    [selectedSurah, currentMode, fullSurahMode, fetchDashboard]
+  )
+
+  const handleStartLesson = async (surah: SurahInfo, mode: LessonModeChoice | "daily-hifz") => {
+    setSelectedSurah(surah)
+    setCurrentMode(mode)
+    setView("lesson")
+    await loadQuizData(surah, mode)
+  }
 
   // Register PWA Service Worker & handle ?addFriend= invite link
   useEffect(() => {
@@ -145,10 +176,10 @@ export default function QuranMemorizationApp() {
     }
   }, [])
 
-  // Load quiz data when surah, mode, or full surah mode changes
+  // Initial dashboard load for the Roadmap
   useEffect(() => {
-    loadQuizData()
-  }, [loadQuizData])
+    fetchDashboard(selectedSurah.number)
+  }, [fetchDashboard, selectedSurah.number])
 
   // Reset quiz state when changing quiz
   useEffect(() => {
@@ -304,12 +335,17 @@ export default function QuranMemorizationApp() {
       })
       if (res.ok) {
         const data = await res.json()
+        const earned = data.xpEarned ?? 0
+        setLessonStats((prev) => ({
+          xp: prev.xp + earned,
+          correct: prev.correct + (correct ? 1 : 0),
+        }))
         if (data.dashboard) {
           setDashboard(data.dashboard)
           setStreak(data.dashboard.user.streakDays)
         }
         setLastReviewFeedback({
-          xpEarned: data.xpEarned ?? 0,
+          xpEarned: earned,
           strengthAfter: data.strengthAfter ?? 0,
           tier: data.ayahState?.tier ?? "sabaq",
         })
@@ -323,8 +359,7 @@ export default function QuranMemorizationApp() {
     if (currentQuizIndex < quizData.length - 1) {
       setCurrentQuizIndex(currentQuizIndex + 1)
     } else {
-      // Load more data or start over
-      loadQuizData()
+      setView("complete")
     }
   }
 
@@ -333,15 +368,6 @@ export default function QuranMemorizationApp() {
     surah.englishName.toLowerCase().includes(searchTerm.toLowerCase()) ||
     surah.englishNameTranslation.toLowerCase().includes(searchTerm.toLowerCase())
   )
-
-  const quizModeNames: Record<QuizMode, string> = {
-    "daily-hifz": "Daily Hifz (Smart SRS)",
-    "fill-blank": "Fill in the Blank",
-    "tap-hear": "Tap What You Hear",
-    "what-next": "What Comes Next?",
-    "reorder": "Reorder the Words",
-    "full-surah": "Full Surah Memorization",
-  }
 
   if (loading) {
     return (
@@ -359,7 +385,7 @@ export default function QuranMemorizationApp() {
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white flex items-center justify-center">
         <div className="text-center">
           <p className="text-xl text-red-400 mb-4">{error}</p>
-          <Button onClick={loadQuizData} className="bg-emerald-600 hover:bg-emerald-700">
+          <Button onClick={() => loadQuizData()} className="bg-emerald-600 hover:bg-emerald-700">
             Try Again
           </Button>
         </div>
@@ -818,186 +844,248 @@ export default function QuranMemorizationApp() {
     }
   }
 
+  if (view === "complete") {
+    return (
+      <LessonCompleteScreen
+        surahName={
+          currentMode === "daily-hifz" ? "Daily Hifz" : selectedSurah.englishName
+        }
+        xpEarned={lessonStats.xp}
+        correctCount={lessonStats.correct}
+        totalCount={quizData.length}
+        streakDays={streak}
+        onBackToPath={() => {
+          setView("path")
+          fetchDashboard(selectedSurah.number)
+        }}
+        onPracticeAgain={() => {
+          setView("lesson")
+          loadQuizData()
+        }}
+      />
+    )
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white">
       <audio ref={audioRef} />
-      
-            {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 sm:p-4 gap-3 sm:gap-4">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-4 w-full sm:w-auto">
-          {/* Surah Selection */}
-          <SimpleDropdownMenu 
-            trigger={
-              <Button variant="outline" className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-sm sm:text-base px-2 sm:px-4">
-                <BookOpen className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-                <span className="truncate max-w-[100px] sm:max-w-none">{selectedSurah.englishName}</span>
-                <ChevronDown className="w-3 h-3 sm:w-4 sm:h-4 ml-1 sm:ml-2" />
-              </Button>
-            }
-            items={[
-              { label: "Browse All Surahs", onClick: () => setShowSurahList(true) },
-              ...getPopularSurahs().slice(0, 10).map((surah: SurahInfo) => ({
-                label: `${surah.number}. ${surah.englishName}`,
-                onClick: () => setSelectedSurah(surah)
-              }))
-            ]}
-          />
-          
-          {/* Quiz Mode Selection */}
-          <SimpleDropdownMenu
-            trigger={
-              <Button variant="outline" className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-sm sm:text-base px-2 sm:px-4">
-                <span className="truncate max-w-[120px] sm:max-w-none">{quizModeNames[currentMode]}</span>
-                <ChevronDown className="w-3 h-3 sm:w-4 sm:h-4 ml-1 sm:ml-2" />
-              </Button>
-            }
-            items={Object.entries(quizModeNames).map(([mode, name]) => ({
-              label: name,
-              onClick: () => setCurrentMode(mode as QuizMode)
-            }))}
-          />
 
-          {/* Full Surah Toggle - Only show for non-full-surah and non-daily-hifz modes */}
-          {currentMode !== 'full-surah' && currentMode !== 'daily-hifz' && (
-            <Button
-              variant={fullSurahMode ? "default" : "outline"}
-              onClick={() => setFullSurahMode(!fullSurahMode)}
-              className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-xs sm:text-sm px-2 sm:px-4"
-            >
-              <span className="hidden sm:inline">
-                {fullSurahMode ? `Full Surah (${selectedSurah.numberOfAyahs} verses)` : '10 Questions'}
-              </span>
-              <span className="sm:hidden">
-                {fullSurahMode ? 'Full' : '10Q'}
-              </span>
-            </Button>
-          )}
-        </div>
-
-        <div className="flex items-center space-x-3 sm:space-x-4">
-          {dashboard && (
-            <>
-              <div className="flex items-center space-x-1" title="Hearts">
-                <Heart className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500 fill-rose-500" />
-                <span className="text-sm sm:text-base font-bold">{dashboard.user.hearts}</span>
+      {view === "path" ? (
+        <>
+          {/* Duolingo Roadmap Header */}
+          <div className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-3 sm:px-6 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center shadow">
+                <BookOpen className="w-4 h-4 text-slate-950" />
               </div>
-              <div className="flex items-center space-x-1" title="Total XP">
-                <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 fill-amber-400" />
-                <span className="text-sm sm:text-base font-bold">{dashboard.user.xp}</span>
-              </div>
-            </>
-          )}
-          <div className="flex items-center space-x-1" title="Daily Streak">
-            <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-orange-500" />
-            <span className="text-lg sm:text-xl font-bold">{streak}</span>
-          </div>
-          {dashboard && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowFriendsModal(true)}
-                className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-xs sm:text-sm px-2.5"
-                title="Friends & Leaderboard"
-              >
-                <Users className="w-3.5 h-3.5 sm:mr-1.5 text-blue-400" />
-                <span className="hidden sm:inline">Friends</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowAccountModal(true)}
-                className="bg-slate-700 border-slate-600 text-white hover:bg-slate-600 text-xs sm:text-sm px-2.5"
-              >
-                <User className="w-3.5 h-3.5 sm:mr-1.5 text-emerald-400" />
-                <span className="hidden sm:inline truncate max-w-[100px]">
-                  {dashboard.user.displayName}
-                </span>
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Hifz Daily Goal & 3-Tier Memory Dashboard */}
-      {dashboard && (
-        <HifzDashboardBar
-          dashboard={dashboard}
-          isDailyHifzActive={currentMode === "daily-hifz"}
-          onStartDailyHifz={() => {
-            if (currentMode === "daily-hifz") {
-              loadQuizData()
-            } else {
-              setCurrentMode("daily-hifz")
-            }
-          }}
-        />
-      )}
-
-      {/* Progress Bar */}
-      <div className="px-3 sm:px-4 mb-6 sm:mb-8">
-        <Progress value={progress} className="h-2 sm:h-3 bg-slate-700" />
-        <div className="flex justify-between items-center mt-2 text-xs sm:text-sm text-gray-400">
-          <span>Question {currentQuizIndex + 1} of {quizData.length}</span>
-          <span>
-            {fullSurahMode && currentMode !== 'full-surah' 
-              ? `${selectedSurah.englishName} - Full Surah Mode`
-              : `${progress}% Complete`
-            }
-          </span>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="px-3 sm:px-4 pb-20 sm:pb-24">
-        <Card className="bg-slate-800/50 border-slate-700 p-4 sm:p-6 md:p-8">
-          {renderQuizContent()}
-        </Card>
-      </div>
-
-      {/* Bottom Actions */}
-      <div className="fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-sm p-3 sm:p-4">
-        <div className="flex items-center justify-between max-w-md mx-auto">
-          <Button
-            variant="outline"
-            onClick={() => setShowHint(!showHint)}
-            className="bg-slate-700 hover:bg-slate-600 border-slate-600 text-white rounded-lg sm:rounded-xl px-3 sm:px-6 text-sm sm:text-base"
-            disabled={showAnswer}
-          >
-            <Lightbulb className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-            Hint
-          </Button>
-
-          {currentMode === "full-surah" ? (
-            // Full Surah mode has its own navigation
-            <div className="text-center">
-              <span className="text-gray-400 text-xs sm:text-sm">
-                Use the navigation above to move between verses
+              <span className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                Hifzo
               </span>
             </div>
-          ) : !showAnswer ? (
+
+            <div className="flex items-center space-x-3 sm:space-x-4">
+              {dashboard && (
+                <>
+                  <div className="flex items-center space-x-1" title="Hearts">
+                    <Heart className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500 fill-rose-500" />
+                    <span className="text-sm sm:text-base font-bold">{dashboard.user.hearts}</span>
+                  </div>
+                  <div className="flex items-center space-x-1" title="Total XP">
+                    <Zap className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 fill-amber-400" />
+                    <span className="text-sm sm:text-base font-bold">{dashboard.user.xp}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center space-x-1" title="Daily Streak">
+                <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-orange-500" />
+                <span className="text-lg sm:text-xl font-bold">{streak}</span>
+              </div>
+              {dashboard && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowFriendsModal(true)}
+                    className="bg-slate-800 border-slate-700 text-white hover:bg-slate-700 text-xs sm:text-sm px-2.5"
+                    title="Friends & Leaderboard"
+                  >
+                    <Users className="w-3.5 h-3.5 sm:mr-1.5 text-blue-400" />
+                    <span className="hidden sm:inline">Friends</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowAccountModal(true)}
+                    className="bg-slate-800 border-slate-700 text-white hover:bg-slate-700 text-xs sm:text-sm px-2.5"
+                  >
+                    <User className="w-3.5 h-3.5 sm:mr-1.5 text-emerald-400" />
+                    <span className="hidden sm:inline truncate max-w-[100px]">
+                      {dashboard.user.displayName}
+                    </span>
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Hifz Daily Goal & 3-Tier Memory Dashboard */}
+          <div className="max-w-xl mx-auto pt-4">
+            {dashboard && (
+              <HifzDashboardBar
+                dashboard={dashboard}
+                isDailyHifzActive={false}
+                onStartDailyHifz={() => handleStartLesson(selectedSurah, "daily-hifz")}
+              />
+            )}
+          </div>
+
+          {/* Duolingo-style Winding Surah Roadmap */}
+          <HifzRoadmap
+            surahMastery={dashboard?.surahMastery ?? {}}
+            selectedSurahNumber={selectedSurah.number}
+            onStartSurahLesson={(surah, mode) => handleStartLesson(surah, mode)}
+            onOpenAllSurahs={() => setShowSurahList(true)}
+          />
+        </>
+      ) : (
+        <>
+          {/* Duolingo Focused Lesson Header */}
+          <div className="max-w-2xl mx-auto px-3 sm:px-4 pt-4 pb-2 flex items-center gap-3 sm:gap-4">
             <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg sm:rounded-xl px-6 sm:px-8 py-2 sm:py-3 text-base sm:text-lg font-semibold"
-              onClick={checkAnswer}
-              disabled={
-                (activeMode === "fill-blank" && selectedAnswers.length === 0) ||
-                (activeMode === "tap-hear" && selectedAnswers.length === 0) ||
-                (activeMode === "what-next" && selectedAnswers.length === 0) ||
-                (activeMode === "reorder" && draggedWords.length === 0)
-              }
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setView("path")
+                fetchDashboard(selectedSurah.number)
+              }}
+              className="text-gray-400 hover:text-white hover:bg-slate-800 p-2 rounded-xl"
+              title="Exit Lesson"
             >
-              Check
+              <X className="w-5 h-5" />
             </Button>
-          ) : (
-            <Button
-              className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg sm:rounded-xl px-6 sm:px-8 py-2 sm:py-3 text-base sm:text-lg font-semibold"
-              onClick={nextQuestion}
-            >
-              Next
-            </Button>
-          )}
-        </div>
-      </div>
+
+            <div className="flex-1">
+              <Progress value={progress} className="h-3 bg-slate-700" />
+            </div>
+
+            {dashboard && (
+              <div className="flex items-center space-x-1 shrink-0" title="Hearts">
+                <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
+                <span className="text-base font-bold">{dashboard.user.hearts}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="max-w-2xl mx-auto px-3 sm:px-4 mb-4 flex justify-between items-center text-xs text-gray-400">
+            <span>
+              {currentMode === "daily-hifz"
+                ? "Daily Hifz (Smart SRS)"
+                : `${selectedSurah.englishName} • ${
+                    currentMode === "full-surah" ? "Full Surah" : "Lesson"
+                  }`}
+            </span>
+            <span>
+              {currentMode === "full-surah"
+                ? `${memorizedVerses.size}/${quizData.length} memorized`
+                : `${currentQuizIndex + 1} / ${Math.max(1, quizData.length)}`}
+            </span>
+          </div>
+
+          {/* Main Lesson Card */}
+          <div className="max-w-2xl mx-auto px-3 sm:px-4 pb-32">
+            <Card className="bg-slate-800/60 border-slate-700 p-4 sm:p-6 md:p-8 rounded-2xl">
+              {renderQuizContent()}
+            </Card>
+          </div>
+
+          {/* Duolingo Bottom Action & Feedback Drawer */}
+          <div
+            className={`fixed bottom-0 left-0 right-0 border-t transition-colors duration-200 p-4 z-30 ${
+              showAnswer
+                ? isCorrect
+                  ? "bg-emerald-950/95 border-emerald-700"
+                  : "bg-rose-950/95 border-rose-700"
+                : "bg-slate-900/95 border-slate-800 backdrop-blur-sm"
+            }`}
+          >
+            <div className="flex items-center justify-between max-w-2xl mx-auto gap-3">
+              {!showAnswer ? (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => setShowHint(!showHint)}
+                    className="bg-slate-800 hover:bg-slate-700 border-slate-600 text-white rounded-xl px-4 text-sm"
+                  >
+                    <Lightbulb className="w-4 h-4 mr-1.5 text-amber-400" />
+                    Hint
+                  </Button>
+
+                  {currentMode === "full-surah" ? (
+                    <Button
+                      onClick={() => {
+                        setView("path")
+                        fetchDashboard(selectedSurah.number)
+                      }}
+                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold border-b-4 border-emerald-700 active:border-b-0 rounded-xl px-6 h-11"
+                    >
+                      Done Studying
+                    </Button>
+                  ) : (
+                    <Button
+                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold border-b-4 border-emerald-700 active:border-b-0 rounded-xl px-8 h-11 text-base"
+                      onClick={checkAnswer}
+                      disabled={
+                        (activeMode === "fill-blank" && selectedAnswers.length === 0) ||
+                        (activeMode === "tap-hear" && selectedAnswers.length === 0) ||
+                        (activeMode === "what-next" && selectedAnswers.length === 0) ||
+                        (activeMode === "reorder" && draggedWords.length === 0)
+                      }
+                    >
+                      Check
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {isCorrect ? (
+                      <CheckCircle2 className="w-7 h-7 text-emerald-400 shrink-0" />
+                    ) : (
+                      <XCircle className="w-7 h-7 text-rose-400 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className={`font-extrabold text-sm sm:text-base ${
+                          isCorrect ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {isCorrect ? "Awesome!" : "Not quite — keep going!"}
+                      </p>
+                      {lastReviewFeedback && (
+                        <p className="text-xs text-gray-300 truncate">
+                          +{lastReviewFeedback.xpEarned} XP •{" "}
+                          {lastReviewFeedback.tier.toUpperCase()} • Strength{" "}
+                          {lastReviewFeedback.strengthAfter}%
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    className={`font-extrabold border-b-4 active:border-b-0 rounded-xl px-7 h-11 text-base shrink-0 ${
+                      isCorrect
+                        ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-700"
+                        : "bg-rose-500 hover:bg-rose-400 text-white border-rose-700"
+                    }`}
+                    onClick={nextQuestion}
+                  >
+                    {currentQuizIndex < quizData.length - 1 ? "Continue" : "Finish"}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Surah Selection Modal */}
       {showSurahList && (
@@ -1035,9 +1123,9 @@ export default function QuranMemorizationApp() {
                       variant="outline"
                       className="justify-start h-auto p-3 sm:p-4 bg-slate-700 border-slate-600 text-white hover:bg-slate-600"
                       onClick={() => {
-                        setSelectedSurah(surah)
                         setShowSurahList(false)
                         setSearchTerm("")
+                        handleStartLesson(surah, "smart-lesson")
                       }}
                     >
                       <div className="text-left w-full">

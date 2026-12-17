@@ -29,7 +29,13 @@ export interface Edition {
   type: "quran" | "translation" | "transliteration" | "tafsir" | "versebyverse"
 }
 
-import type { DailyQueueItem, HifzTier, RecommendedQuizMode } from "./hifz-algorithm"
+import {
+  recommendModeForAyah,
+  type AyahMemoryState,
+  type DailyQueueItem,
+  type HifzTier,
+  type RecommendedQuizMode,
+} from "./hifz-algorithm"
 
 export interface QuizData {
   arabic: string
@@ -221,6 +227,71 @@ class QuranAPI {
           break
         case "what-next":
           quizItem = await this.generateWhatNextQuiz(quizItem, surahData.arabic.ayahs, ayahIndex)
+          break
+        case "reorder":
+          quizItem = await this.generateReorderQuiz(quizItem)
+          break
+      }
+
+      quizItems.push(quizItem)
+    }
+
+    return quizItems
+  }
+
+  // Generate a Duolingo-style progressive lesson for a specific surah
+  async generateSmartLessonForSurah(
+    surahNumber: number,
+    ayahStates: Record<number, AyahMemoryState & { strength?: number }>,
+    maxQuestions: number = 8
+  ): Promise<QuizData[]> {
+    const { arabic, translation } = await this.getSurah(surahNumber)
+    const total = arabic.ayahs.length
+
+    // Prioritize unmemorized / due ayahs in order, then wrap if needed
+    const indices: number[] = []
+    for (let i = 0; i < total && indices.length < maxQuestions; i++) {
+      const st = ayahStates[i + 1]
+      if (!st || !st.mastered) {
+        indices.push(i)
+      }
+    }
+    if (indices.length === 0) {
+      for (let i = 0; i < Math.min(total, maxQuestions); i++) {
+        indices.push(i)
+      }
+    }
+
+    const quizItems: QuizData[] = []
+    for (const i of indices) {
+      const ayah = arabic.ayahs[i]
+      const translationAyah = translation.ayahs[i]
+      const st = ayahStates[ayah.numberInSurah]
+      const recommendedMode: RecommendedQuizMode = st
+        ? recommendModeForAyah(st)
+        : "fill-blank"
+
+      let quizItem: QuizData = {
+        arabic: ayah.text,
+        translation: translationAyah.text,
+        audio: this.getAudioURL(surahNumber, ayah.numberInSurah),
+        surahNumber,
+        ayahNumber: ayah.numberInSurah,
+        surahName: arabic.englishName,
+        itemMode: recommendedMode,
+        tier: st?.tier ?? "sabaq",
+        strength: st?.strength ?? 0,
+      }
+
+      switch (recommendedMode) {
+        case "fill-blank":
+          quizItem = await this.generateFillBlankQuiz(quizItem, arabic.ayahs)
+          break
+        case "tap-hear":
+          quizItem = await this.generateTapHearQuiz(quizItem, arabic.ayahs)
+          break
+        case "what-next":
+          quizItem = await this.generateWhatNextQuiz(quizItem, arabic.ayahs, i)
           break
         case "reorder":
           quizItem = await this.generateReorderQuiz(quizItem)
