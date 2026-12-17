@@ -31,14 +31,14 @@ export const metadata: Metadata = {
     address: false,
     telephone: false,
   },
-  metadataBase: new URL('https://quran-memorization.vercel.app'),
+  metadataBase: new URL('https://hifzo.netlify.app'),
   alternates: {
     canonical: '/',
   },
   openGraph: {
     type: 'website',
     locale: 'en_US',
-    url: 'https://quran-memorization.vercel.app',
+    url: 'https://hifzo.netlify.app',
     siteName: 'Quran Memorization App',
     title: 'Quran Memorization App - Learn & Memorize All 114 Surahs',
     description: 'Master Quran memorization with our interactive app featuring all 114 surahs. Practice with multiple quiz modes and audio recitation.',
@@ -93,7 +93,7 @@ export default function RootLayout({
         <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
         <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
         <link rel="manifest" href="/site.webmanifest" />
-        <link rel="canonical" href="https://quran-memorization.vercel.app" />
+        <link rel="canonical" href="https://hifzo.netlify.app" />
         
         {/* Structured Data */}
         <script
@@ -104,7 +104,7 @@ export default function RootLayout({
               "@type": "WebApplication",
               "name": "Quran Memorization App",
               "description": "Interactive Quran memorization app with all 114 surahs, multiple quiz modes, and audio recitation",
-              "url": "https://quran-memorization.vercel.app",
+              "url": "https://hifzo.netlify.app",
               "applicationCategory": "EducationalApplication",
               "operatingSystem": "Web",
               "offers": {

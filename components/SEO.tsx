@@ -9,7 +9,7 @@ interface SEOProps {
 }
 
 export function generateSEOMetadata({ surah, mode, title, description }: SEOProps): Metadata {
-  const baseUrl = 'https://quran-memorization.vercel.app'
+  const baseUrl = 'https://hifzo.netlify.app'
   
   // Generate dynamic content based on surah
   let pageTitle = title || 'Quran Memorization App - Learn & Memorize All 114 Surahs'

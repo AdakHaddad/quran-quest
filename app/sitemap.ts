@@ -2,7 +2,7 @@ import { MetadataRoute } from 'next'
 import { SURAHS } from '@/lib/surah-data'
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = 'https://quran-memorization.vercel.app'
+  const baseUrl = 'https://hifzo.netlify.app'
   
   // Static pages
   const staticPages = [

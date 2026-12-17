@@ -189,7 +189,7 @@ export default function QuranMemorizationApp() {
       // Update canonical URL
       const canonicalLink = document.querySelector('link[rel="canonical"]')
       if (canonicalLink && selectedSurah) {
-        const url = `https://quran-memorization.vercel.app/?surah=${selectedSurah.number}&mode=${currentMode}`
+        const url = `https://hifzo.netlify.app/?surah=${selectedSurah.number}&mode=${currentMode}`
         canonicalLink.setAttribute('href', url)
       }
     }
