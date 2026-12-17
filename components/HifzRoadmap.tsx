@@ -49,23 +49,79 @@ const HIFZ_UNITS: RoadmapUnit[] = [
   {
     id: 2,
     title: "Unit 2: Daily Prayer Surahs",
-    subtitle: "Short Meccan & Medinan surahs for Salah",
+    subtitle: "Short surahs for Salah (Al-Masad – Al-Qari'ah)",
     color: "sky",
-    surahNumbers: [109, 107, 106, 105, 104, 102, 101],
+    surahNumbers: [111, 109, 107, 106, 105, 104, 102, 101],
   },
   {
     id: 3,
-    title: "Unit 3: Juz 'Amma Milestones",
-    subtitle: "Build momentum with medium-length surahs",
+    title: "Unit 3: Juz 'Amma (Part 1)",
+    subtitle: "Al-'Adiyat to Al-Fajr",
     color: "amber",
-    surahNumbers: [97, 96, 95, 94, 93, 87, 78],
+    surahNumbers: [100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 90, 89],
   },
   {
     id: 4,
-    title: "Unit 4: Beloved Long Surahs",
-    subtitle: "Deep Hifz mastery — Al-Mulk, Ar-Rahman & more",
+    title: "Unit 4: Juz 'Amma (Part 2)",
+    subtitle: "Al-Ghashiyah to An-Naba",
     color: "violet",
-    surahNumbers: [67, 55, 36, 18, 2],
+    surahNumbers: [88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78],
+  },
+  {
+    id: 5,
+    title: "Unit 5: Juz Tabarak (Juz 29)",
+    subtitle: "Al-Mursalat to Al-Mulk",
+    color: "emerald",
+    surahNumbers: [77, 76, 75, 74, 73, 72, 71, 70, 69, 68, 67],
+  },
+  {
+    id: 6,
+    title: "Unit 6: Juz 28 & Al-Hadid",
+    subtitle: "At-Tahrim to Al-Hadid",
+    color: "sky",
+    surahNumbers: [66, 65, 64, 63, 62, 61, 60, 59, 58, 57],
+  },
+  {
+    id: 7,
+    title: "Unit 7: Al-Waqi'ah to Muhammad",
+    subtitle: "Ar-Rahman, Al-Qamar, An-Najm & more",
+    color: "amber",
+    surahNumbers: [56, 55, 54, 53, 52, 51, 50, 49, 48, 47],
+  },
+  {
+    id: 8,
+    title: "Unit 8: Al-Ahqaf to As-Saffat",
+    subtitle: "Ha-Meem surahs & Az-Zumar",
+    color: "violet",
+    surahNumbers: [46, 45, 44, 43, 42, 41, 40, 39, 38, 37],
+  },
+  {
+    id: 9,
+    title: "Unit 9: Ya-Sin to Al-Ankabut",
+    subtitle: "Ya-Sin, Al-Ahzab, As-Sajdah & Luqman",
+    color: "emerald",
+    surahNumbers: [36, 35, 34, 33, 32, 31, 30, 29],
+  },
+  {
+    id: 10,
+    title: "Unit 10: Al-Qasas to Maryam",
+    subtitle: "An-Nur, Al-Mu'minun, Ta-Ha & Maryam",
+    color: "sky",
+    surahNumbers: [28, 27, 26, 25, 24, 23, 22, 21, 20, 19],
+  },
+  {
+    id: 11,
+    title: "Unit 11: Al-Kahf to Yunus",
+    subtitle: "Al-Kahf, Yusuf, Ibrahim & Hud",
+    color: "amber",
+    surahNumbers: [18, 17, 16, 15, 14, 13, 12, 11, 10],
+  },
+  {
+    id: 12,
+    title: "Unit 12: Final Long Surahs",
+    subtitle: "At-Taubah to Al-Baqarah — Complete Khatam",
+    color: "violet",
+    surahNumbers: [9, 8, 7, 6, 5, 4, 3, 2],
   },
 ]
 
@@ -124,10 +180,36 @@ export function HifzRoadmap({
 
   return (
     <div className="max-w-xl mx-auto px-3 sm:px-4 pb-16 space-y-8">
+      {/* Quick Unit Jump Strip (All 114 Surahs) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        {HIFZ_UNITS.map((u) => (
+          <button
+            key={u.id}
+            type="button"
+            onClick={() => {
+              document
+                .getElementById(`hifz-unit-${u.id}`)
+                ?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-gray-300 hover:text-white transition"
+          >
+            U{u.id}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={onOpenAllSurahs}
+          className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 transition flex items-center gap-1"
+        >
+          <Search className="w-3 h-3" />
+          114
+        </button>
+      </div>
+
       {HIFZ_UNITS.map((unit) => {
         const style = UNIT_STYLES[unit.color]
         return (
-          <section key={unit.id} className="space-y-6">
+          <section key={unit.id} id={`hifz-unit-${unit.id}`} className="space-y-6 scroll-mt-20">
             {/* Unit Banner */}
             <div
               className={`${style.banner} border-b-4 rounded-2xl p-4 sm:p-5 text-white shadow-lg`}
